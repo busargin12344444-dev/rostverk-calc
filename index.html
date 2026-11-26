@@ -508,11 +508,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     'В50': { Rbt: 1.6, Rb: 27.5 },
   };
 
+  // eta1 — коэффициент сцепления η1 по СП 63 п. 10.3.24: 1,5 — гладкая, 2,0 — холоднодеформированная
+  // периодического профиля, 2,5 — горячекатаная и термомеханически обработанная периодического профиля
   const REBAR = {
-    'А240': { Rsw: 170, Rs: 210 },
-    'А400': { Rsw: 280, Rs: 340 },
-    'А500': { Rsw: 300, Rs: 435 },
-    'В500': { Rsw: 300, Rs: 415 },
+    'А240': { Rsw: 170, Rs: 210, eta1: 1.5 },
+    'А400': { Rsw: 280, Rs: 340, eta1: 2.5 },
+    'А500': { Rsw: 300, Rs: 435, eta1: 2.5 },
+    'В500': { Rsw: 300, Rs: 415, eta1: 2.0 },
   };
 
   // Пособие по ростверкам, табл. 1: h01/c0i → βi
@@ -543,10 +545,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     yPile: 250,                   // привязка оси сваи к краю Y=0, мм
     dX: null,                     // допуск смещения по X, мм (null — авто по СП 45)
     dY: null,                     // допуск смещения по Y, мм (null — авто)
-    shiftDir: 'Внутрь ростверка', // 'Оба направления' (худшее) | 'Внутрь ростверка' | 'К краям ростверка'
+    shiftDir: 'Оба направления', // 'Оба направления' (худшее) | 'Внутрь ростверка' | 'К краям ростверка'
     minEdge: 100,                 // минимальный свес: от грани сваи до края ростверка, мм
     pileType: 'Висячие забивные или вдавливаемые', // | 'Сваи-стойки' | 'Буровые, набивные'
-    lanReduction: 0.3,            // снижение длины анкеровки по СП 63 п. 10.3.25 (0…0,3)
+    lanReduction: 0,              // снижение длины анкеровки по СП 63 п. 10.3.25 (0…0,3) — задаётся при обосновании
     concrete: 'В30',
     gammaB1: 0.9,
     F1: 500,                      // нагрузка на угловую (крайнюю) сваю, кН
@@ -572,7 +574,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     meshEdge: null,               // от грани ростверка до оси крайнего стержня сетки, мм (пусто — защитный слой + d/2)
     meshModule: 50,               // шаг стержней сетки кратен, мм (0 — равномерно, без округления)
     hook: 0,                      // лапка на концах нижних стержней — вертикальный участок, мм (0 — прямые концы)
-    eta1: 2.5,
+    eta1: null,                   // η1; пусто — по классу рабочей арматуры (СП 63 п. 10.3.24)
     N: 2000,
     Mx: 0,
     My: 0,
@@ -712,10 +714,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const h01 = p.h - p.lEmb;            // h01, h0 — по плите (нижней ступени)
     const h0 = p.h - p.a;
     const h0top = Htot - p.a;            // под колонной — на всю высоту ростверка
+    // Продавливание колонной: h0 — от рабочей арматуры до низа колонны (Пособие п. 2.2); в стакане низ колонны
+    // на глубине заделки hanc (условно на 5 см выше дна стакана)
+    const h0col = stakan ? h0top - p.hanc : h0top;
     const axp = ax + delta, ayp = ay + delta;
     const xc = axp + bp / 2, yc = ayp + bp / 2;
     const minA = corner ? Math.min(ax, ay) : ay;
-    Object.assign(r, { s, bp, delta, ax, ay, c01raw, c02raw, h01, h0, h0top, Htot, axp, ayp, xc, yc, minA });
+    Object.assign(r, { s, bp, delta, ax, ay, c01raw, c02raw, h01, h0, h0top, h0col, Htot, axp, ayp, xc, yc, minA });
 
     // --- Продавливание колонной (Пособие пп. 2.2–2.5, строки 150–181) ---
     // Опора bx × by по центру колонны: колонна (h0 — на всю высоту) или ступень, продавливающая плиту (h0 плиты)
@@ -780,8 +785,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return res;
     }
     const h0cm = h0 / 10; // рабочая высота плиты, см
-    r.column = pyramid(pileRows, p.bcol, p.hcol, h0top, alpha);
-    const cSide = r.column.cSide; // от граней колонны — для сечений по граням колонны
+    r.column = pyramid(pileRows, p.bcol, p.hcol, h0col, alpha);
+    // Сечения по граням колонны: свая, ось которой за гранью, а внутренняя грань под колонной, примыкает к грани (c = 0)
+    const colSecRows = pileRows.map((q) => ({ ...q, ...gapsTo(q, p.bcol, p.hcol, true) }));
+    const cSecOf = (key) => { const m = Math.min(BIG, ...colSecRows.map((q) => q[key])); return m >= 1e8 ? h0top : m; };
+    const cSide = { pX: cSecOf('cpX'), mX: cSecOf('cmX'), pY: cSecOf('cpY'), mY: cSecOf('cmY') };
     // Ступенчатый ростверк: продавливание плиты ступенью (ступень — «колонна» для плиты, h0 плиты, α = 1)
     r.stepPunch = step ? pyramid(stepRows, p.stepL, p.stepB, h0, 1) : null;
 
@@ -817,20 +825,25 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       let u = 0, sx = 0, sy = 0;
       for (const [x1, y1, x2, y2] of segs) { const L = Math.hypot(x2 - x1, y2 - y1); u += L; sx += L * (x1 + x2) / 2; sy += L * (y1 + y2) / 2; }
       const x0 = sx / u, y0 = sy / u;
-      const I = (a1, a2, b1, b2, c0) => (a1 === a2 ? Math.abs(b2 - b1) * (a1 - c0) ** 2 : (Math.abs((a2 - c0) ** 3 - (a1 - c0) ** 3)) / 3);
+      // ∫(a − c0)²ds по отрезку длиной L: L·(a1'² + a1'·a2' + a2'²)/3 (для отрезков вдоль осей — как в ф. (8.98))
+      const I = (a1, a2, L, c0) => L * ((a1 - c0) ** 2 + (a1 - c0) * (a2 - c0) + (a2 - c0) ** 2) / 3;
       let IX = 0, IY = 0, mx = 0, my = 0;
       for (const [x1, y1, x2, y2] of segs) {
-        IX += I(x1, x2, y1, y2, x0); IY += I(y1, y2, x1, x2, y0);
+        const L = Math.hypot(x2 - x1, y2 - y1);
+        IX += I(x1, x2, L, x0); IY += I(y1, y2, L, y0);
         mx = Math.max(mx, Math.abs(x1 - x0), Math.abs(x2 - x0)); my = Math.max(my, Math.abs(y1 - y0), Math.abs(y2 - y0));
       }
       // контур из одной линии: момент сопротивления поперёк линии равен нулю
       return { u, x0, y0, IX, IY, WX: mx > 1e-9 ? IX / mx : 0, WY: my > 1e-9 ? IY / my : 0 };
     }
+    // Круглая свая — контур по окружности радиусом d/2 + 0,5·h0 (СП 63 п. 8.1.51), у открытых краёв — дуга
+    // и касательные до края; квадратная — прямоугольник
+    const half = (round ? p.pileSize : bp) / 20; // полуразмер сваи, см
     function contours(d, withSw) {
-      const X1 = axCm, X2 = axCm + bpCm, Y1 = ayCm, Y2 = ayCm + bpCm;   // грани сваи
+      const X1 = xcCm - half, X2 = xcCm + half, Y1 = ycCm - half, Y2 = ycCm + half; // грани сваи
       const xa = X1 - d, xb = X2 + d, ya = Y1 - d, yb = Y2 + d;           // стороны замкнутого контура
       // Дальний край имеет смысл открывать, если до него ближе, чем d плюс половина стороны контура
-      const nearFar = (gap) => gap < d + (bpCm + 2 * d) / 2;
+      const nearFar = (gap) => gap < d + (2 * half + 2 * d) / 2;
       const farX = corner && nearFar(Lcm - X2), farY = nearFar(Bcm - Y2);
       // Незамкнутый контур от края рассматривается, только если свая у этого края (СП 63 п. 8.1.46:
       // «при расположении площадки передачи нагрузки у края или угла»): критерий тот же, что для дальних краёв
@@ -854,12 +867,40 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return sets.slice(0, sets.length).filter((v, k) => k < 4 || corner || !(v[1].x0 || v[1].xl)).map(([name, o], i) => {
         // для крайней сваи края X не рассматриваются (как в шаблоне): контуры, открытые к X, не действуют
         const xs = o.x0 ? 0 : xa, xe = o.xl ? Lcm : xb, ys = o.y0 ? 0 : ya, ye = o.yb ? Bcm : yb;
-        const segs = [];
-        if (!o.y0) segs.push([xs, ya, xe, ya]);
-        if (!o.yb) segs.push([xs, yb, xe, yb]);
-        if (!o.x0) segs.push([xa, ys, xa, ye]);
-        if (!o.xl) segs.push([xb, ys, xb, ye]);
-        const inside = (corner ? ((o.x0 || xa >= -1e-9) && (o.xl || xb <= Lcm + 1e-9)) : !(o.x0 || o.xl))
+        const segs = [], pieces = [];
+        if (!round) {
+          if (!o.y0) segs.push([xs, ya, xe, ya]);
+          if (!o.yb) segs.push([xs, yb, xe, yb]);
+          if (!o.x0) segs.push([xa, ys, xa, ye]);
+          if (!o.xl) segs.push([xb, ys, xb, ye]);
+          segs.forEach((g) => pieces.push({ kind: 'line', segs: [g] }));
+        } else {
+          // дуга: направления, не обращённые к открытым краям; концы дуги — на осях, касательные — до краёв
+          const R = half + d, keep = (t) => (!o.x0 || Math.cos(t) >= -1e-9) && (!o.xl || Math.cos(t) <= 1e-9)
+            && (!o.y0 || Math.sin(t) >= -1e-9) && (!o.yb || Math.sin(t) <= 1e-9);
+          const q4 = [0, 1, 2, 3].map((k) => k * Math.PI / 2);
+          let t1 = 0, t2 = 2 * Math.PI;
+          if (o.x0 || o.xl || o.y0 || o.yb) {
+            const k0 = [0, 1, 2, 3].find((k) => keep(q4[k] + 1e-6) && !keep(q4[k] - 1e-6));
+            if (k0 !== undefined) {
+              t1 = q4[k0]; t2 = t1;
+              while (keep(t2 + 1e-6) && t2 < t1 + 2 * Math.PI) t2 += Math.PI / 2;
+            }
+          }
+          const nArc = Math.max(1, Math.ceil((t2 - t1) / (Math.PI / 90))), arc = [];
+          for (let k = 0; k < nArc; k++) {
+            const a = t1 + (t2 - t1) * k / nArc, b = t1 + (t2 - t1) * (k + 1) / nArc;
+            arc.push([xcCm + R * Math.cos(a), ycCm + R * Math.sin(a), xcCm + R * Math.cos(b), ycCm + R * Math.sin(b)]);
+          }
+          if (t2 > t1) { segs.push(...arc); pieces.push({ kind: 'arc', R, t1, t2, segs: arc }); }
+          const tang = (t, x2, y2) => { if (keep(t)) { const g = [xcCm + R * Math.cos(t), ycCm + R * Math.sin(t), x2, y2]; segs.push(g); pieces.push({ kind: 'line', segs: [g] }); } };
+          if (o.x0) { tang(Math.PI / 2, 0, ycCm + R); tang(3 * Math.PI / 2, 0, ycCm - R); }
+          if (o.xl) { tang(Math.PI / 2, Lcm, ycCm + R); tang(3 * Math.PI / 2, Lcm, ycCm - R); }
+          if (o.y0) { tang(0, xcCm + R, 0); tang(Math.PI, xcCm - R, 0); }
+          if (o.yb) { tang(0, xcCm + R, Bcm); tang(Math.PI, xcCm - R, Bcm); }
+        }
+        // крайняя свая: края X не открываются, но контур должен помещаться в ростверк и по X
+        const inside = (corner ? ((o.x0 || xa >= -1e-9) && (o.xl || xb <= Lcm + 1e-9)) : !(o.x0 || o.xl) && xa >= -1e-9 && xb <= Lcm + 1e-9)
           && (o.y0 || ya >= -1e-9) && (o.yb || yb <= Bcm + 1e-9);
         const farOpen = (o.x0 && !nearX0) || (o.y0 && !nearY0);
         const isActive = segs.length > 0 && inside && (i !== 1 || corner) && !farOpen;
@@ -877,7 +918,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         const mr = (M, Mu) => (Math.abs(M) < 1e-12 ? 0 : Mu > 0 ? Math.abs(M) / Mu : Infinity);
         const mTerm = Math.min(mr(MX, MbX) + mr(MY, MbY), p.kLim * FFb);
         const Kb = isActive ? FFb + mTerm : null;
-        const res = { name, active: isActive, off, d, Lx, Ly, u, x0, y0, IX, IY, WX, WY, e0X, e0Y, MX, MY, Fb, MbX, MbY, FFb, mTerm, Kb, segs };
+        const res = { name, active: isActive, off, d, Lx, Ly, u, x0, y0, IX, IY, WX, WY, e0X, e0Y, MX, MY, Fb, MbX, MbY, FFb, mTerm, Kb, segs, pieces, round, R: round ? half + d : null };
         if (withSw) {
           const Fsw = 0.8 * qsw * u;
           const Fult = useSw && Fsw >= 0.25 * Fb ? Math.min(Fb + Fsw, 2 * Fb) : Fb;
@@ -934,7 +975,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     // b_red по ф. (16) Пособия, сжатая зона при изгибе — в пределах ширины ступени) и по граням ступени (h0 плиты)
     const bRed = (bw, b2) => (bw * h0 + b2 * p.stepH) / (h0 + p.stepH);
     const colDef = (name, coord, axis, dir, bw, b2, As, ds, c, gap, edge) => ({
-      name, coord, axis, dir, As, ds, c, gap, edge, rows: pileRows, h0c: h0top / 10,
+      name, coord, axis, dir, As, ds, c, gap, edge, rows: colSecRows, h0c: h0top / 10,
       bw: (step ? bRed(bw, b2) : bw) / 10, bwC: (step ? b2 : bw) / 10, bFull: bw / 10, at: 'col',
     });
     const sideDefs = [
@@ -1058,7 +1099,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         && ycol - by / 2 - h0mm / 2 >= 0 && ycol + by / 2 + h0mm / 2 <= p.b;
       return { Lx, Ly, u, Fb, F, nOut: outside.length, IX, IY, WX, WY, MbX, MbY, MX, MY, FFb, mTerm, K: FFb + mTerm, inSlab, h0: h0mm, bx, by };
     }
-    r.colSp63 = sp63Punch(p.bcol, p.hcol, h0top);
+    r.colSp63 = sp63Punch(p.bcol, p.hcol, h0col);
     r.stepSp63 = step ? sp63Punch(p.stepL, p.stepB, h0) : null;
 
     // Свес у проверяемой сваи: по проекту и с учётом допуска к краям (СП 24 п. 8.3)
@@ -1178,14 +1219,17 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       const steel = kind === 'steel', cup = kind === 'cup';
       const bx = steel ? p.bpl : p.bcol, by = steel ? p.hpl : p.hcol;
       const pk = cup && p.bpk > 0 && p.hpk > 0;
-      const x0 = pk ? r.xcol - p.bpk / 2 : 0, x1 = pk ? r.xcol + p.bpk / 2 : p.l;
-      const y0 = pk ? r.ycol - p.hpk / 2 : 0, y1 = pk ? r.ycol + p.hpk / 2 : p.b;
+      // Ab,max — в пределах подколонника, ступени (колонна стоит на ступени) или плиты (СП 63 п. 8.1.44, рис. 8.9)
+      const st = r.step;
+      const bnd = pk ? [r.xcol - p.bpk / 2, r.xcol + p.bpk / 2, r.ycol - p.hpk / 2, r.ycol + p.hpk / 2]
+        : st ? [r.xcol - st.L / 2, r.xcol + st.L / 2, r.ycol - st.B / 2, r.ycol + st.B / 2] : [0, p.l, 0, p.b];
+      const [x0, x1, y0, y1] = bnd;
       const Nabs = Math.abs(p.N);
       const e0x = Nabs > 0 ? Math.abs(p.Mx) * 1000 / Nabs : 0, e0y = Nabs > 0 ? Math.abs(p.My) * 1000 / Nabs : 0;
       const uniform = e0x <= bx / 6 + 1e-9 && e0y <= by / 6 + 1e-9;
       const N = cup ? Math.max(p.N, 0) * r.alpha : Math.max(p.N, 0);
       res.column = Object.assign(localCompression({ N, bx, by, x: r.xcol, y: r.ycol, x0, x1, y0, y1, Rb: r.Rb, psi: uniform ? 1 : 0.75 }),
-        { kind, steel, pk, e0x, e0y, uniform, Nfull: p.N, alpha: cup ? r.alpha : 1 });
+        { kind, steel, pk, onStep: !pk && !!st, e0x, e0y, uniform, Nfull: p.N, alpha: cup ? r.alpha : 1 });
     }
     // Над головой сваи: каждая свая куста по реакции из таблицы и проверяемая свая с F1 (обычная практика)
     const round = p.pileShape === 'Круглая';
@@ -1206,13 +1250,20 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return res;
   }
 
-  function compute(userInput) {
+  // Исходные данные с умолчаниями; η1 не задан — по классу рабочей арматуры
+  function withDefaults(userInput) {
     const p = Object.assign({}, DEFAULTS, userInput || {});
+    if (!isNum(p.eta1)) p.eta1 = (REBAR[p.rebarClass] || {}).eta1 || 2.5;
+    return p;
+  }
+  function compute(userInput) {
+    const p = withDefaults(userInput);
     const r = computeShifted(p);
     r.input = p;
     r.local = computeLocal(p, r);
     r.mesh = meshLayout(p);
     r.meshEdgeAuto = r.mesh.cAuto;
+    r.eta1Auto = (REBAR[p.rebarClass] || {}).eta1 || null;
     const corner = p.pilePosition === 'Угловая';
     const yes = (v) => v === true || v === 'Да';
     const useSw = yes(p.useTransverse);
@@ -1573,7 +1624,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   const fmtN = (v) => (isNum(v) ? String(Math.round(v * 10) / 10).replace('.', ',').replace('-', '−') : '—');
 
   function validate(userInput) {
-    const p = Object.assign({}, DEFAULTS, userInput || {});
+    const p = withDefaults(userInput);
     const errors = [], warnings = [];
     const err = (id, title, text, fields) => errors.push({ id, title, text, fields: fields || [] });
     const warn = (id, title, text, fields) => warnings.push({ id, title, text, fields: fields || [] });
@@ -1588,6 +1639,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     for (const k of nonNeg) {
       if (!isNum(p[k]) || p[k] < 0) err('neg-' + k, `${LABELS[k]}: значение не может быть отрицательным`, `Сейчас: ${fmtN(p[k])}.`, [k]);
+    }
+    // Стакан: низ колонны (глубина заделки hanc) должен быть выше рабочей арматуры — h0 = H − a − hanc (Пособие п. 2.2)
+    if (p.colJoint === 'Сборная колонна в стакане' && isNum(p.hanc) && isNum(p.h) && isNum(p.a)) {
+      const Hst = p.h + (yes(p.stepOn) && p.stepH > 0 ? p.stepH : 0);
+      if (p.hanc >= Hst - p.a - 1) err('hanc-deep', 'Заделка колонны в стакан глубже рабочей арматуры', `h0 под колонной = H − a − hanc = ${fmtN(Hst)} − ${fmtN(p.a)} − ${fmtN(p.hanc)} = ${fmtN(Hst - p.a - p.hanc)} мм. Увеличьте высоту ростверка (подколонника) или уменьшите заделку.`, ['hanc', 'h', 'a']);
     }
     if (p.meshEdge !== null && p.meshEdge !== undefined && (!isNum(p.meshEdge) || p.meshEdge <= 0 || 2 * p.meshEdge >= Math.min(p.l, p.b))) {
       err('mesh-edge-bad', 'Расстояние до оси крайнего стержня задано неверно', 'Значение должно быть больше нуля и меньше половины размера ростверка. Очистите поле, чтобы принять защитный слой + d/2.', ['meshEdge']);
@@ -1751,6 +1807,31 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       }
     }
 
+    // Выдёргивающие (отрицательные) реакции: проверка на изгиб от них (верхняя арматура) не выполняется — Пособие п. 2.13
+    const neg = r.pileRows.map((q, i) => ({ i, F: q.F })).filter((q) => q.F < -1e-6);
+    if (neg.length) {
+      warn('neg-reaction', 'Сваи работают на выдёргивание',
+        `Отрицательные реакции: ${neg.map((q) => `свая ${q.i + 1} — ${fmtN(q.F)} кН`).join(', ')}. По Пособию п. 2.13 ростверк нужно проверить на изгиб от отрицательных реакций (верхняя арматура) — в программе эта проверка не выполняется, выполните её отдельно. Анкеровку свай в ростверке на выдёргивание проверьте по СП 24.`,
+        ['N', 'Mx', 'My', 'piles']);
+    }
+    // Момент, который сваи не воспринимают: все сваи на одной оси — плечо поперёк оси равно нулю
+    if (r.Sx2 === 0 && Math.abs(r.MxTot) > 1e-6) warn('moment-lost-x', 'Момент Mx не воспринимается сваями', `Все сваи стоят на одной оси x — момент Mx,tot = ${fmtN(r.MxTot)} кН·м (с учётом N·ex) сваями не воспринимается и в расчёте отброшен. Нужны связи (рандбалки) или иная расстановка свай.`, ['Mx', 'ex', 'piles']);
+    if (r.Sy2 === 0 && Math.abs(r.MyTot) > 1e-6) warn('moment-lost-y', 'Момент My не воспринимается сваями', `Все сваи стоят на одной оси y — момент My,tot = ${fmtN(r.MyTot)} кН·м (с учётом N·ey) сваями не воспринимается и в расчёте отброшен. Нужны связи (рандбалки) или иная расстановка свай.`, ['My', 'ey', 'piles']);
+    // η1 задан вручную и не соответствует классу арматуры (СП 63 п. 10.3.24); В500 — диаметры до 12 мм
+    const etaCls = (REBAR[p.rebarClass] || {}).eta1;
+    if (userInput && isNum(userInput.eta1) && etaCls && Math.abs(userInput.eta1 - etaCls) > 1e-9) {
+      warn('eta1-class', 'Коэффициент η1 не соответствует классу арматуры', `η1 = ${fmtN(userInput.eta1)}, для ${p.rebarClass} по СП 63 п. 10.3.24 — ${fmtN(etaCls)} (${{ 1.5: 'гладкая арматура', 2: 'холоднодеформированная периодического профиля', 2.5: 'горячекатаная периодического профиля' }[etaCls]}). Очистите поле — η1 подставится по классу.`, ['eta1']);
+    }
+    if (p.rebarClass === 'В500' && Math.max(p.dsx, p.dsy) > 12) warn('b500-d', 'Арматура В500 — диаметр не более 12 мм', `Задано Ø${fmtN(Math.max(p.dsx, p.dsy))}: холоднодеформированная арматура В500С выпускается диаметрами 4–12 мм (ГОСТ Р 52544). Примите А500 или меньший диаметр.`, ['rebarClass', 'dsx', 'dsy']);
+    // Крайняя свая у края X: контур СП 63 выходит за край X — свая фактически угловая
+    if (p.pilePosition !== 'Угловая' && r.sp63 && r.sp63.variants.length) {
+      const R = r.sp63.variants[0].d + (p.pileShape === 'Круглая' ? p.pileSize : r.bp) / 20; // см
+      const xcS = (isNum(r.sp63.xc) ? r.sp63.xc : r.xc) / 10;
+      if (xcS - R < -1e-6 || xcS + R > p.l / 10 + 1e-6) {
+        err('edge-is-corner', 'Крайняя свая стоит у края X — фактически угловая', `Расчётный контур на 0,5·h0 от граней сваи выходит за край X = ${xcS - R < 0 ? '0' : 'l'}. Для крайней сваи рассматривается только край Y = 0 — выберите «Угловая» или проверьте привязку xсв.`, ['pilePosition', 'xPile']);
+      }
+    }
+
     // 6. Поперечная арматура (Пособие к СП 52-101, п. 5.26)
     if (yes(p.useTransverse)) {
       if (p.swPerp > r.h0 / 3 || p.swPerp > 300) {
@@ -1763,7 +1844,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return { errors, warnings, result: errors.length ? null : r };
   }
 
-  const VERSION = '2026-11-26.2'; // должна совпадать с версией страницы и отчёта (index.html, report.js)
+  const VERSION = '2026-11-26.3'; // должна совпадать с версией страницы и отчёта (index.html, report.js)
   return { VERSION, compute, validate, suggest, DEFAULTS, CONCRETE, REBAR, BETA_TABLE, betaOf, meshSteps };
 });
 
@@ -1913,14 +1994,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     // --- Разрез по оси колонны (вдоль X) ---
     const slabTop = 92 + (st ? st.H * k : 0), slabBot = slabTop + p.h * k;
     const Zs = (z) => slabBot - z * k;
-    const colBot = Zs(H);               // низ колонны: верх плиты или ступени
+    const hanc = r.stakan ? p.hanc : 0;
+    const colBot = Zs(H - hanc);        // низ колонны: верх плиты или ступени, в стакане — на глубине заделки
     s.text(W / 2, 12, 'Разрез', { cls: 'sd-h' });
     columnStub(s, X, colBot - 32, colBot, colL, colR);
     s.line(X(r.xcol), slabTop - 40, X(r.xcol), slabBot + 34, 'sd-axis');
     const xsPiles = uniq(r.pileRows.map((q) => q.x));
     xsPiles.forEach((x) => pileStub(s, X, slabBot, x, p.pileSize, 'sd-pile-s'));
     s.rect(X(0), slabTop, X(p.l), slabBot, 'sd-main sd-fill');
-    if (st) s.rect(X(r.xcol - st.L / 2), colBot, X(r.xcol + st.L / 2), slabTop + 0.8, 'sd-main sd-fill');
+    if (st) s.rect(X(r.xcol - st.L / 2), Zs(H), X(r.xcol + st.L / 2), slabTop + 0.8, 'sd-main sd-fill');
+    if (r.stakan) s.rect(X(colL), Zs(H), X(colR), colBot, 'sd-main'); // колонна в стакане до глубины заделки
     s.line(X(Math.min(p.cover, p.l / 10)), Zs(aBot), X(p.l - Math.min(p.cover, p.l / 10)), Zs(aBot), 'sd-rebar');
     // Грани пирамиды
     s.line(X(colL), colBot, X(Math.max(bnd.xMin, 0)), Zs(aBot), 'sd-red');
@@ -1936,7 +2019,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     s.chainH(top.map(X), top.slice(0, -1).map((a, i) => lab(a, top[i + 1])), 48, colBot - 2);
     // Размеры справа
     const xr = X(p.l) + 16;
-    s.chainV([Zs(0), Zs(aBot), Zs(H)], [num(aBot), `h0=${num(r.h0top)}`], xr, X(p.l) + 2);
+    s.chainV(hanc ? [Zs(0), Zs(aBot), Zs(H - hanc), Zs(H)] : [Zs(0), Zs(aBot), Zs(H)], hanc ? [num(aBot), `h0=${num(r.h0col)}`, `hanc=${num(hanc)}`] : [num(aBot), `h0=${num(r.h0col)}`], xr, X(p.l) + 2);
     if (st) s.chainV([Zs(0), Zs(p.h), Zs(H)], [`h=${num(p.h)}`, `h2=${num(st.H)}`], xr + 26, xr + 3);
     else s.dimV(Zs(0), Zs(p.h), xr + 26, `h=${num(p.h)}`, xr + 3);
     // Шаг свай снизу
@@ -1977,7 +2060,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     s.dimV(Y(0), Y(p.b), X(p.l) + 18, `b=${num(p.b)}`, X(p.l) + 2);
 
     const cr = v.cr;
-    const caption = `Определяющий вариант пирамиды: ${v.name}. В расчёте c+X / c−X / c+Y / c−Y = ${[cr.pX, cr.mX, cr.pY, cr.mY].map((c) => num(c * 10)).join(' / ')} мм (0,4·h0 ≤ c ≤ h0). Fper = ${num(v.Fper)} кН, F = ${num(v.Fult)} кН.`;
+    const caption = `Определяющий вариант пирамиды: ${v.name}. В расчёте c+X / c−X / c+Y / c−Y = ${[cr.pX, cr.mX, cr.pY, cr.mY].map((c) => num(c * 10)).join(' / ')} мм (0,4·h0 ≤ c ≤ h0). Fper = ${num(v.Fper)} кН, Fult = ${num(v.Fult)} кН.`;
     return { svg: s.out(planBot + 40, 'hatch-col', 'Схема продавливания колонной: разрез и план'), caption };
   }
 
@@ -2054,7 +2137,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     s.dimV(Y(supB), Y(supT), lx, supLabY, X(0) - 2);
 
     const c = r.corner;
-    const caption = `${c.status}. В расчёте c01 / c02 = ${num(c.c01)} / ${num(c.c02)} мм (0,4·h01 ≤ c0i ≤ h01), β1 / β2 = ${c.beta1.toFixed(3).replace('.', ',')} / ${c.beta2.toFixed(3).replace('.', ',')}. Fper = ${num(c.Fper)} кН, F = ${num(c.Fult)} кН.`
+    const caption = !c.applicable ? `${c.status}: проверка по Пособию п. 2.9 не выполняется.`
+      : `${c.status}. В расчёте c01 / c02 = ${num(c.c01)} / ${num(c.c02)} мм (0,4·h01 ≤ c0i ≤ h01), β1 / β2 = ${c.beta1.toFixed(3).replace('.', ',')} / ${c.beta2.toFixed(3).replace('.', ',')}. Fper = ${num(c.Fper)} кН, Fult = ${num(c.Fult)} кН.`
       + (r.delta ? ' Круглая свая заменена квадратом 0,89·d.' : '');
     return { svg: s.out(planBot + 70, 'hatch-cor', 'Схема продавливания угловой сваей: разрез и план'), caption };
   }
@@ -2251,14 +2335,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const aBot = p.h - r.h0, st = r.step, H = r.Htot, h0 = cc.h0;
     const slabTop = 92 + (st ? st.H * k : 0), slabBot = slabTop + p.h * k;
     const Zs = (z) => slabBot - z * k;
-    const colBot = Zs(H);
+    const colBot = Zs(H - (r.stakan ? p.hanc : 0)); // низ колонны (в стакане — на глубине заделки)
     s.text(W / 2, 12, 'Разрез', { cls: 'sd-h' });
     columnStub(s, X, colBot - 32, colBot, colL, colR);
     s.line(X(r.xcol), slabTop - 40, X(r.xcol), slabBot + 34, 'sd-axis');
     const xsPiles = uniq(r.pileRows.map((q) => q.x));
     xsPiles.forEach((x) => pileStub(s, X, slabBot, x, p.pileSize, 'sd-pile-s'));
     s.rect(X(0), slabTop, X(p.l), slabBot, 'sd-main sd-fill');
-    if (st) s.rect(X(r.xcol - st.L / 2), colBot, X(r.xcol + st.L / 2), slabTop + 0.8, 'sd-main sd-fill');
+    if (st) s.rect(X(r.xcol - st.L / 2), Zs(H), X(r.xcol + st.L / 2), slabTop + 0.8, 'sd-main sd-fill');
+    if (r.stakan) s.rect(X(colL), Zs(H), X(colR), colBot, 'sd-main'); // колонна в стакане до глубины заделки
     s.line(X(Math.min(p.cover, p.l / 10)), Zs(aBot), X(p.l - Math.min(p.cover, p.l / 10)), Zs(aBot), 'sd-rebar');
     // Грани пирамиды под 45° до уровня арматуры; контур — на половине высоты (0,5·h0 от граней)
     const bL = r.xcol - cc.bx / 2 - h0, bR = r.xcol + cc.bx / 2 + h0;
@@ -2274,7 +2359,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const lab = (a, b) => (Math.abs(a - colL) < 1 && Math.abs(b - colR) < 1 ? `bcol=${num(p.bcol)}` : Math.abs(b - a - h0 / 2) < 1 ? '0,5h0' : num(b - a));
     s.chainH(top.map(X), top.slice(0, -1).map((a, i) => lab(a, top[i + 1])), 48, colBot - 2);
     const xr = X(p.l) + 16;
-    s.chainV([Zs(0), Zs(aBot), Zs(H)], [num(aBot), `h0=${num(h0)}`], xr, X(p.l) + 2);
+    const hc = r.stakan ? p.hanc : 0;
+    s.chainV(hc ? [Zs(0), Zs(aBot), Zs(H - hc), Zs(H)] : [Zs(0), Zs(aBot), Zs(H)], hc ? [num(aBot), `h0=${num(h0)}`, `hanc=${num(hc)}`] : [num(aBot), `h0=${num(h0)}`], xr, X(p.l) + 2);
     s.dimH(X(bL), X(bR), slabBot + 50, `основание b+2h0 = ${num(cc.bx + 2 * h0)}`, slabBot + 30);
     // План: основание пирамиды, контур, сваи (вне основания — учитываются в F)
     const planTop = slabBot + 120, planBot = planTop + p.b * k;
@@ -22645,14 +22731,14 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const corner = p.pilePosition === 'Угловая';
     const useSw = p.useTransverse === true || p.useTransverse === 'Да';
     const h0 = r.h0 / 10, h01 = r.h01 / 10;
-    const h0c = r.h0top / 10; // под колонной (при ступенчатом ростверке — на всю высоту H)
+    const h0c = r.h0col / 10; // продавливание колонной: до низа колонны (ступенчатый — на всю высоту H, стакан — H − a − h_{anc})
     // Единицы сил: кН или тс (1 тс = 10 кН). В тс пересчитываются все величины на основе кН — силы, моменты,
     // сопротивления в кН/см² и q_sw, — поэтому подстановки в формулах остаются верными; размеры не меняются
     UNIT_T = o.units === 'тс';
     const kf = UNIT_T ? 0.1 : 1;
     const fF = (v, d) => f(isNum(v) ? v * kf : v, d);
     const fpF = (v, d) => fp(isNum(v) ? v * kf : v, d);
-    const fR = (v) => f(v, UNIT_T ? 4 : undefined); // сопротивления в кН/см² или тс/см²
+    const fR = (v) => f(v, UNIT_T ? 5 : 4); // сопротивления в кН/см² или тс/см² — 4 знака, как в расчёте (0,1035)
     const RbtCm = r.Rbt / 10 * kf, RbCm = r.Rb / 10 * kf, RsCm = r.Rs / 10 * kf, RswCm = r.Rsw / 10 * kf;
     const mode = ctx ? ctx.mode : 'single';
     const children = ctx ? ctx.children : [];
@@ -22853,7 +22939,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     // ---------- 3. Расчётные характеристики ----------
     children.push(heading('3. Расчётные характеристики и размеры'));
-    P(`Бетон класса ${p.concrete}, γ_{b1} = ${f(p.gammaB1)} (СП 63, табл. 6.8):`, { keepNext: true });
+    P(`Бетон класса ${p.concrete}, γ_{b1} = ${f(p.gammaB1)} (СП 63, табл. 6.8; γ_{b1} — п. 6.1.12):`, { keepNext: true });
     eq(`R_{bt} = ${f(r.Rbt)} МПа = ${fR(RbtCm)} кН/см^{2};   R_{b} = ${f(r.Rb)} МПа = ${fR(RbCm)} кН/см^{2}.`);
     P(`Рабочая арматура ${markOf(p.rebarClass)} (класс ${p.rebarClass}), R_{s} = ${f(r.Rs, 0)} МПа (СП 63, табл. 6.14):`, { keepNext: true });
     eq(E('A_{s,x} = ', fr(`${p.nx}·π·${f(p.dsx / 10)}^{2}`, '4'), ` = ${f(r.Asx)} см^{2};   A_{s,y} = `, fr(`${p.ny}·π·${f(p.dsy / 10)}^{2}`, '4'), ` = ${f(r.Asy)} см^{2};`), true);
@@ -22866,7 +22952,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       eq(`H = h + h_{2} = ${f(p.h, 0)} + ${f(r.step.H, 0)} = ${f(r.Htot, 0)} мм;   h_{0,кол} = H − a = ${f(r.h0top, 0)} мм.`);
     }
     const shape = p.pileShape === 'Круглая'
-      ? `Свая круглая d = ${f(p.pileSize, 0)} мм, заменяется квадратом b_{p} = 0,89·d = ${f(r.bp)} мм (Пособие, п. 1.4)`
+      ? `Свая круглая d = ${f(p.pileSize, 0)} мм; в расчётах по Пособию заменяется квадратом b_{p} = 0,89·d = ${f(r.bp)} мм (Пособие, п. 1.4), в расчёте по СП 63 контур строится по окружности (п. 8.1.51)`
       : `Свая квадратная b_{св} = ${f(p.pileSize, 0)} мм`;
     const minEdge = isNum(p.minEdge) ? p.minEdge : 100;
     P(`${shape}. Допускаемое смещение сваи в плане (СП 45.13330.2017, табл. 12.1) ΔX = ${f(r.dX, 0)} мм, ΔY = ${f(r.dY, 0)} мм; в расчётах на продавливание сваей принимается ${r.shiftText}.`);
@@ -22877,12 +22963,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     // ---------- 4. Продавливание колонной ----------
     const col = r.column, v = col.governingVariant;
     children.push(heading('4. Расчёт на продавливание колонной'));
-    P(`Расчёт по пп. 2.2–2.5 Пособия по проектированию ростверков, формула (1)${r.step ? `; рабочая высота — на всю высоту под колонной h_{0} = ${f(h0c)} см` : ''}:`, { keepNext: true });
+    P(`Расчёт по пп. 2.2–2.5 Пособия по проектированию ростверков, формула (1)${r.stakan ? `; рабочая высота — от рабочей арматуры до низа колонны в стакане (п. 2.2): h_{0} = ${r.step ? 'H' : 'h'} − a − h_{anc} = ${f(r.Htot, 0)} − ${f(p.a, 0)} − ${f(p.hanc, 0)} = ${f(r.h0col, 0)} мм` : r.step ? `; рабочая высота — на всю высоту под колонной h_{0} = ${f(h0c)} см` : ''}:`, { keepNext: true });
     eq(E('F ≤ ', fr('R_{bt}·h_{0}', 'α'), '·Σ', fr('h_{0}', 'c_{i}'), '·u_{i},'), true);
     P('где u_{i} — полусумма оснований грани пирамиды продавливания; c_{i} — расстояние от грани колонны до внутренней грани ближайшего ряда свай, 0,4·h_{0} ≤ c_{i} ≤ h_{0}; при отсутствии свай за гранью c_{i} = h_{0}.');
     if (r.stakan) {
       P('Коэффициент α, учитывающий частичную передачу продольной силы на плитную часть через стенки стакана, — по формулам (2), (3) Пособия:', { keepNext: true });
-      eq(E('A_{f} = 2', pr('b_{col} + h_{col}'), `·h_{anc} = 2·(${f(p.bcol, 0)} + ${f(p.hcol, 0)})·${f(p.hanc, 0)} = ${f(r.Af / 1e6, 3)} м^{2};   α = 1 − `, fr('0,4·R_{bt}·A_{f}', 'N'), ` = ${f(r.alpha, 3)} (не менее 0,85).`));
+      eq(E('A_{f} = 2', pr('b_{col} + h_{col}'), `·h_{anc} = 2·(${f(p.bcol, 0)} + ${f(p.hcol, 0)})·${f(p.hanc, 0)}·10^{−6} = ${f(r.Af / 1e6, 3)} м^{2};   α = 1 − `, fr(`0,4·${f(r.Rbt)}·${f(r.Af / 1e6, 3)}·10^{3}`, fF(p.N)), ` = ${f(1 - 0.4 * r.Rbt * r.Af / 1000 / p.N, 3)}${r.alpha > 1 - 0.4 * r.Rbt * r.Af / 1000 / p.N + 1e-9 ? ' < 0,85 → α = 0,85' : ''}.`));
     } else {
       P('Монолитная или стальная колонна: α = 1.');
     }
@@ -22952,7 +23038,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       eq(E('F ≤ R_{bt}·h_{01}·', sq('β_{1}·', pr('b_{02} + ', fr('c_{02}', '2')), ' + β_{2}·', pr('b_{01} + ', fr('c_{01}', '2'))), ','), true);
       P(`где b_{01}, b_{02} — расстояния от внутренних граней сваи до наружных граней ростверка; c_{01}, c_{02} — расстояния от внутренних граней сваи до граней ${r.step ? 'ступени (ступенчатый ростверк, п. 2.9)' : 'колонны'}, 0,4·h_{01} ≤ c_{0i} ≤ h_{01}; β_{1}, β_{2} — по табл. 1 Пособия.`);
       if (!c.applicable) {
-        P(`${c.status}: внутренние грани сваи заходят за грани ${r.step ? 'ступени' : 'колонны'} более чем на 50 мм.`);
+        P(`${c.status}: внутренние грани сваи заходят за грани ${r.step ? 'ступени' : 'колонны'} на 50 мм и более (Пособие, прим. 2 к табл. 1).`);
       } else {
         P(`b_{01} = ${f(c.b01, 0)} мм; b_{02} = ${f(c.b02, 0)} мм; фактические c_{01} = ${f(r.c01raw + r.delta, 0)} мм, c_{02} = ${f(r.c02raw + r.delta, 0)} мм; расчётные c_{01} = ${f(c.c01, 0)} мм, c_{02} = ${f(c.c02, 0)} мм (0,4·h_{01} = ${f(0.4 * r.h01, 0)} мм ≤ c_{0i} ≤ h_{01} = ${f(r.h01, 0)} мм).`, { keepNext: true });
         eq(E(fr('h_{01}', 'c_{01}'), ' = ', fr(f(r.h01, 0), f(c.c01, 0)), ` = ${f(c.ratio1)} → β_{1} = ${f(c.beta1)};   `,
@@ -22979,15 +23065,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (sp.beam) {
       P(`Расчётный контур на расстоянии 0,5·h_{0} = ${f(h0 / 2)} см от граней сваи не помещается в ростверк ни в замкнутом, ни в незамкнутом виде: свая перекрывает ширину ростверка (b = ${f(p.b, 0)} мм), и контур вырождается в линию поперёк ростверка. Ростверк в этом месте работает как балка, поэтому вместо продавливания сваей выполняется расчёт по поперечной силе в наклонных сечениях (СП 63.13330.2018 пп. 8.1.32–8.1.33, раздел ${sec + 1}).`);
     } else {
-      P(`Расчёт по пп. 8.1.46–8.1.50 СП 63.13330.2018. Расчётный контур — на расстоянии 0,5·h_{0} от граней сваи; рассматриваются замкнутый контур (если он не выходит за край ростверка) и незамкнутые контуры от тех краёв, у которых стоит свая (расстояние от грани сваи до края меньше h_{0} + 0,5·d; п. 8.1.46 — «у края или угла»), принимается наибольший коэффициент. ${p.useFe0 === true || p.useFe0 === 'Да' ? 'Для незамкнутого контура учитывается момент F·e_{0} от внецентренного приложения силы относительно центра тяжести контура (п. 8.1.46);' : 'Момент F·e_{0} от внецентренного приложения силы относительно центра тяжести контура НЕ учитывается (по заданию);'} момент в голове сваи учитывается с коэффициентом k_{M} = ${f(p.kM)}. Условие прочности (8.95) с ограничением моментного члена по п. 8.1.49:`, { keepNext: true });
+      P(`Расчёт по пп. 8.1.46–8.1.50 СП 63.13330.2018. Расчётный контур — на расстоянии 0,5·h_{0} от граней сваи${p.pileShape === 'Круглая' ? ` (свая круглая — окружность радиусом R = d/2 + 0,5·h_{0} = ${f(p.pileSize / 20 + h0 / 2)} см, у открытых краёв — дуга с касательными до края; п. 8.1.51)` : ''}; рассматриваются замкнутый контур (если он не выходит за край ростверка) и незамкнутые контуры от тех краёв, у которых стоит свая (расстояние от грани сваи до края меньше h_{0} + 0,5·d; п. 8.1.46 — «у края или угла»), принимается наибольший коэффициент. ${p.useFe0 === true || p.useFe0 === 'Да' ? 'Для незамкнутого контура учитывается момент F·e_{0} от внецентренного приложения силы относительно центра тяжести контура (п. 8.1.46);' : 'Момент F·e_{0} от внецентренного приложения силы относительно центра тяжести контура НЕ учитывается (по заданию);'} момент в голове сваи учитывается с коэффициентом k_{M} = ${f(p.kM)}. Условие прочности (8.95) с ограничением моментного члена по п. 8.1.49:`, { keepNext: true });
       eq(E(fr('F', 'F_{b,ult}'), ' + ', fr('M_{X}', 'M_{bX,ult}'), ' + ', fr('M_{Y}', 'M_{bY,ult}'), ' ≤ 1;   ',
         fr('M_{X}', 'M_{bX,ult}'), ' + ', fr('M_{Y}', 'M_{bY,ult}'), ` ≤ ${f(p.kLim)}·`, fr('F', 'F_{b,ult}'), '.'));
       if (g) {
         P(`Определяющий контур — «${g.name}», направление допуска — ${sp.shiftText || r.shiftText}. Нагрузка на сваю F = ${fF(p.F1, 1)} кН.`, { keepNext: true });
-        eq(`d = 0,5·h_{0} = ${f(g.d)} см;   L_{x} = ${f(g.Lx)} см;   L_{y} = ${f(g.Ly)} см;   u = ${f(g.u)} см;`, true);
+        eq(`0,5·h_{0} = ${f(g.d)} см;   L_{x} = ${f(g.Lx)} см;   L_{y} = ${f(g.Ly)} см;   u = ${f(g.u)} см;`, true);
         eq(`F_{b,ult} = R_{bt}·u·h_{0} = ${fR(RbtCm)}·${f(g.u)}·${f(h0)} = ${fF(g.Fb, 1)} кН;`, true);
         P(`Центр тяжести контура x_{0} = ${f(g.x0)} см, y_{0} = ${f(g.y0)} см; эксцентриситеты силы e_{0X} = ${f(g.e0X)} см, e_{0Y} = ${f(g.e0Y)} см.`, { keepNext: true });
-        eq(E('W_{bX} = ', fr('I_{bX}', 'y_{max}'), ' = ', fr(f(g.IX, 0), f(g.IX / g.WX)), ` = ${f(g.WX)} см^{2};   W_{bY} = `, fr(f(g.IY, 0), f(g.IY / g.WY)), ` = ${f(g.WY)} см^{2};`), true);
+        eq(E('W_{bX} = ', fr('I_{bX}', 'x_{max}'), ' = ', fr(f(g.IX, 0), f(g.IX / g.WX)), ` = ${f(g.WX)} см^{2};   W_{bY} = `, fr(f(g.IY, 0), f(g.IY / g.WY)), ` = ${f(g.WY)} см^{2};`), true);
         eq(`M_{bX,ult} = R_{bt}·W_{bX}·h_{0} = ${fR(RbtCm)}·${f(g.WX)}·${f(h0)}·10^{−2} = ${fF(g.MbX)} кН·м;   M_{bY,ult} = ${fF(g.MbY)} кН·м;`, true);
         eq(`M_{X} = k_{M}·M_{св,X} + F·e_{0X} = ${f(p.kM)}·${fpF(p.MXpile)} + ${fF(p.F1)}·${fp(g.e0X)}·10^{−2} = ${fF(g.MX)} кН·м;   M_{Y} = ${fF(g.MY)} кН·м;`, true);
         eq(E('K = ', fr('F', 'F_{b,ult}'), ' + min', pr(fr('|M_{X}|', 'M_{bX,ult}'), ' + ', fr('|M_{Y}|', 'M_{bY,ult}'), `; ${f(p.kLim)}·`, fr('F', 'F_{b,ult}')),
@@ -23025,7 +23111,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     P('Вариант «СП 63 с условиями Пособия»: формулы СП 63, но проверка M ≤ M_{s} не выполняется, если поперечная сила не превышает предела и по СП 63 п. 10.3.27 (Q ≤ Q_{b1}, ф. (8.61) с множителем 2,5·h_{0}/c у опоры), и по Пособию п. 2.15 (Q ≤ 0,6·R_{bt}·b·h_{0}); тогда достаточно завести стержни за внутреннюю грань сваи на l_{s} ≥ 5d_{s} (п. 10.3.27):', { keepNext: true });
     eq(E('Q ≤ min', pr('Q_{b1}; 0,6·R_{bt}·b·h_{0}'), ',   Q_{b1} = 0,5·R_{bt}·b·h_{0}·', fr('2,5·h_{0}', 'c'), ' ≤ 2,5·R_{bt}·b·h_{0}   →   l_{s} ≥ 5d_{s};   иначе M ≤ M_{s}.'));
     P('По Пособию п. 2.15 прочность обеспечена, если поперечная сила не менее чем в 1,25 раза меньше Q по ф. (15) при h_{0}/c = 0,5, т. е. Q ≤ 0,6·R_{bt}·b·h_{0}; иначе проверяется анкеровка у крайнего ряда свай по ф. (27)–(31):', { keepNext: true });
-    eq(E('M_{sec} = ', pr('c + ', fr('d_{sv}', '2')), '·ΣF_{i};   A_{s,cal} = ', fr('M_{sec}', '0,9·h_{0}·R_{s}'), ';   l_{an} = ', pr('0,5·', fr('R_{s}', 'R_{b}'), '·', fr('A_{s,cal}', 'A_{s,fac}'), ' + 8'), `·d ≥ 12d;   l_{fac} = d_{sv} + l_{0} − a${r.hook ? ' + l_{лап}' : ''} ≥ l_{an}.`));
+    eq(E('M_{sec} = ', pr('c + ', fr('d_{sv}', '2')), '·ΣF_{i};   A_{s,cal} = ', fr('M_{sec}', '0,9·h_{0}·R_{s}'), ';   l_{an} = ', pr('0,5·', fr('R_{s}', 'R_{b}'), '·', fr('A_{s,cal}', 'A_{s,fac}'), ' + 8'), `·d ≥ 12d;   l_{fac} = d_{sv} + l_{0} − a_{т}${r.hook ? ' + l_{лап}' : ''} ≥ l_{an}.`));
+    P('где l_{0} — расстояние от наружной грани сваи крайнего ряда до грани ростверка; a_{т} — защитный слой бетона у торца стержня (Пособие ф. (31)).');
     const rowsOf = (se) => [
       ['Поперечная сила Q, кН', ...se.map((q) => fF(q.Q, 1))],
       ['Q_{ult} = 0,3·R_{b}·b·h_{0}, кН', ...se.map((q) => fF(q.Qstrip, 1))],
@@ -23079,7 +23166,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const dsA = sA.name.includes('X') ? p.dsx : p.dsy;
     eq(E('l_{0,an} = ', fr(`${f(r.Rs, 0)}·${f(dsA, 0)}`, `4·${f(p.eta1)}·${dsA > 32 ? '0,9' : '1'}·${f(r.Rbt)}`), ` = ${f(sA.l0an, 0)} мм;   l_{an} = max(${r.lanRed ? `(1 − ${f(r.lanRed, 2)})·${f(sA.l0an, 0)}` : f(sA.l0an, 0)}; ${f(sA.lanMin, 0)}) = ${f(sA.lan, 0)} мм;`), true);
     eq(E(`l_{s} = ${sA.hook ? `${f(sA.lsStraight, 0)} + ${f(sA.hook, 0)} = ` : ''}${f(sA.ls, 0)} мм${sA.hook ? ' (прямой участок + лапка)' : ''};`), true);
-    eq(E('N_{s} = ', fr(`${fR(RsCm)}·${f(sA.As)}·${f(Math.max(0, Math.min(sA.ls, sA.lan)), 0)}`, f(sA.lan, 0)), ` = ${fF(sA.Ns, 1)} кН;   M_{s} = ${fF(sA.Ns, 1)}·0,9·${f(sA.h0)}·10^{−2} = ${fF(sA.Ms, 1)} кН·м;`), true);
+    eq(E('N_{s} = R_{s}·A_{s}·', fr(`min(l_{s}; l_{an})`, 'l_{an}'), ' = ', fr(`${fR(RsCm)}·${f(sA.As)}·${f(Math.max(0, Math.min(sA.ls, sA.lan)), 0)}`, f(sA.lan, 0)), `${sA.ls > sA.lan ? ` (l_{s} = ${f(sA.ls, 0)} > l_{an} — полное R_{s}·A_{s})` : ''} = ${fF(sA.Ns, 1)} кН;   M_{s} = ${fF(sA.Ns, 1)}·0,9·${f(sA.h0)}·10^{−2} = ${fF(sA.Ms, 1)} кН·м;`), true);
     eq(E('K = ', fr('M', 'M_{s}'), ' = ', fr(fF(sA.Ma, 1), fF(sA.Ms, 1)), ` = ${k3(sA.KMs)}${sA.anchorRows.length > 1 ? ` (наклонное сечение от ряда свай c = ${f(sA.cA, 0)} мм)` : ''}.`));
     const sH = worst('KH'), hg = sH.hGov;
     P(`СП 63 с условиями Пособия, определяющее — «${sH.name}»:`, { keepNext: true });
@@ -23096,7 +23183,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       const dsP = sP.name.includes('X') ? p.dsx : p.dsy;
       eq(`Q = ${fF(sP.Q, 1)} кН > 0,6·R_{bt}·b·h_{0} = ${fF(ap.QlimP, 1)} кН — требуется проверка анкеровки;`, true);
       eq(E(`M_{sec} = (${f(ap.cExt, 0)} + ${f(r.bp, 0)}/2)·${fF(ap.Fext, 1)}·10^{−3} = ${fF(ap.Msec, 1)} кН·м;   A_{s,cal} = `, fr(`${fF(ap.Msec, 1)}·10^{2}`, `0,9·${f(sP.h0)}·${fR(RsCm)}`), ` = ${f(ap.AsCal)} см^{2};`), true);
-      eq(E('l_{an} = ', pr(`0,5·`, fr(f(r.Rs, 0), f(r.Rb)), '·', fr(f(ap.AsCal), f(sP.As)), ' + 8'), `·${f(dsP, 0)} = ${f(ap.lanP, 0)} мм (не менее 12d);   l_{fac} = ${f(r.bp, 0)} + ${f(ap.l0, 0)} − ${f(p.cover, 0)}${ap.hook ? ` + ${f(ap.hook, 0)}` : ''} = ${f(ap.lfac, 0)} мм;`), true);
+      eq(E('l_{an} = ', pr(`0,5·`, fr(f(r.Rs, 0), f(r.Rb)), '·', fr(f(ap.AsCal), f(sP.As)), ' + 8'), `·${f(dsP, 0)} = ${f((0.5 * r.Rs / r.Rb * ap.AsCal / sP.As + 8) * dsP, 0)}${ap.lanP > (0.5 * r.Rs / r.Rb * ap.AsCal / sP.As + 8) * dsP + 0.5 ? ` < 12d = ${f(12 * dsP, 0)} → l_{an} = ${f(ap.lanP, 0)}` : ''} мм;   l_{fac} = ${f(r.bp, 0)} + ${f(ap.l0, 0)} − ${f(p.cover, 0)}${ap.hook ? ` + ${f(ap.hook, 0)}` : ''} = ${f(ap.lfac, 0)} мм;`), true);
       eq(E('K = ', fr('l_{an}', 'l_{fac}'), ' = ', fr(f(ap.lanP, 0), f(ap.lfac, 0)), ` = ${k3(ap.K)}.`));
     } else {
       P('Сваи крайнего ряда заходят под колонну — анкеровку проверьте вручную.');
@@ -23148,9 +23235,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (L.column) {
       const c = L.column;
       if (c.kind === 'bolt') {
-        P(`Под торцом сборной колонны, опирающейся на ростверк через подливку и закреплённой на анкерных болтах (башмаки PEIKKO), Пособие по ростверкам п. 2.17. Площадь смятия — торец колонны ${f(c.bx, 0)}×${f(c.by, 0)} мм, сила N = ${fF(c.N, 1)} кН (стакана нет, α = 1); A_{b,max} ограничена краями ростверка. Эксцентриситет e_{0} = |M|/N = ${f(c.e0x, 0)} / ${f(c.e0y, 0)} мм ${c.uniform ? '≤' : '>'} h_{c}/6 — ψ = ${f(c.psi, 2)}. Анкерные болты, башмаки и подливка рассчитываются по документации изготовителя.`, { keepNext: true });
+        P(`Под торцом сборной колонны, опирающейся на ростверк через подливку и закреплённой на анкерных болтах (башмаки PEIKKO), Пособие по ростверкам п. 2.17. Площадь смятия — торец колонны ${f(c.bx, 0)}×${f(c.by, 0)} мм, сила N = ${fF(c.N, 1)} кН (стакана нет, α = 1); A_{b,max} ограничена ${c.onStep ? 'краями ступени' : 'краями ростверка'}. Эксцентриситет e_{0} = |M|/N = ${f(c.e0x, 0)} / ${f(c.e0y, 0)} мм ${c.uniform ? '≤' : '>'} h_{c}/6 — ψ = ${f(c.psi, 2)}. Анкерные болты, башмаки и подливка рассчитываются по документации изготовителя.`, { keepNext: true });
       } else if (c.steel) {
-        P(`Под опорной плитой базы стальной колонны (Пособие по ростверкам п. 2.21). Площадь смятия — плита ${f(c.bx, 0)}×${f(c.by, 0)} мм, сила N = ${fF(c.N, 1)} кН; A_{b,max} ограничена краями ростверка. Эксцентриситет e_{0} = |M|/N = ${f(c.e0x, 0)} / ${f(c.e0y, 0)} мм ${c.uniform ? '≤' : '>'} b/6 — ψ = ${f(c.psi, 2)}.`, { keepNext: true });
+        P(`Под опорной плитой базы стальной колонны (Пособие по ростверкам п. 2.21). Площадь смятия — плита ${f(c.bx, 0)}×${f(c.by, 0)} мм, сила N = ${fF(c.N, 1)} кН; A_{b,max} ограничена ${c.onStep ? 'краями ступени' : 'краями ростверка'}. Эксцентриситет e_{0} = |M|/N = ${f(c.e0x, 0)} / ${f(c.e0y, 0)} мм ${c.uniform ? '≤' : '>'} b/6 — ψ = ${f(c.psi, 2)}.`, { keepNext: true });
       } else {
         P(`У дна стакана под торцом сборной колонны (Пособие по ростверкам пп. 2.17, 2.18; Пособие по фундаментам пп. 2.47, 2.48). Площадь смятия — торец колонны ${f(c.bx, 0)}×${f(c.by, 0)} мм; сила с учётом передачи части нагрузки стенкам стакана N_{c} = α·N = ${f(c.alpha, 3)}·${fF(c.Nfull, 1)} = ${fF(c.N, 1)} кН; A_{b,max} ограничена ${c.pk ? `размерами подколонника ${f(r.input.bpk, 0)}×${f(r.input.hpk, 0)} мм` : 'краями плиты ростверка'}. Эксцентриситет e_{0} = ${f(c.e0x, 0)} / ${f(c.e0y, 0)} мм ${c.uniform ? '≤' : '>'} h_{c}/6 — ψ = ${f(c.psi, 2)}.`, { keepNext: true });
       }
@@ -23250,7 +23337,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     });
   }
 
-  const VERSION = '2026-11-26.2';
+  const VERSION = '2026-11-26.3';
   return { VERSION, create, createMany, build, omml, injectMath, FONT };
 });
 
@@ -23619,7 +23706,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!isNum(v)) return '—';
     let d = digits;
     if (d === undefined) { const a = Math.abs(v); d = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 10 ? 2 : 3; }
-    const s = v.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: d });
+    const s = v.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: d, useGrouping: Math.abs(v) >= 10000 }); // 1500, но 12 500
     return s.replace(/ | /g, ' ').replace(/^-/, '−');
   }
   const k3 = (v) => (isNum(v) ? v.toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—');
@@ -23697,7 +23784,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (x1 > L) s += `<line x1="${X(L)}" y1="${Y(Math.max(0, y0))}" x2="${X(L)}" y2="${Y(Math.min(B, y1))}" class="xg-edge"/>`;
     if (y1 > B) s += `<line x1="${X(Math.max(0, x0))}" y1="${Y(B)}" x2="${X(Math.min(L, x1))}" y2="${Y(B)}" class="xg-edge"/>`;
     // свая
-    s += `<rect x="${X(xc - bp / 2)}" y="${Y(yc + bp / 2)}" width="${(bp * k).toFixed(1)}" height="${(bp * k).toFixed(1)}" class="xg-pile"/>`;
+    s += p.pileShape === 'Круглая'
+      ? `<circle cx="${X(xc)}" cy="${Y(yc)}" r="${(p.pileSize / 2 * k).toFixed(1)}" class="xg-pile"/>`
+      : `<rect x="${X(xc - bp / 2)}" y="${Y(yc + bp / 2)}" width="${(bp * k).toFixed(1)}" height="${(bp * k).toFixed(1)}" class="xg-pile"/>`;
     // контур
     for (const [a, b, c, d] of segs) s += `<line x1="${X(a)}" y1="${Y(b)}" x2="${X(c)}" y2="${Y(d)}" class="xg-cont"/>`;
     // центры и эксцентриситет
@@ -23743,16 +23832,18 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       eq('h_{0} = h − a', `${n(p.h)} − ${n(p.a)}`, `${n(h0)} мм = ${n(h0 / 10)} см`, 'рабочая высота, СП 63 п. 8.1.47'),
       mat.Rbt, note(mat.gText),
       p.pileShape === 'Круглая'
-        ? eq('b_{p} = 0,89·d', `0,89·${n(p.pileSize)}`, `${n(bp)} мм`, 'круглая свая → квадрат той же площади, Пособие п. 1.4')
+        ? P(`Свая круглая, ${F(`d = ${n(p.pileSize)} мм`)}: расчётный контур — окружность радиусом ${F(`R = d/2 + 0,5·h_{0} = ${n(p.pileSize / 2 + h0 / 2)} мм`)} (п. 8.1.51), у открытых краёв — дуга с касательными до края.`)
         : P(`Свая квадратная, сторона ${F(`b_{p} = ${n(bp)} мм`)}.`),
       P(`Центр сваи с учётом допуска на смещение (${esc(sp.shiftText || shiftWord(s))}, ${F(`ΔX = ${n(r.dX)}, ΔY = ${n(r.dY)} мм`)}, СП 24 п. 8.3):`),
       eq('x_{c} = x_{св} ' + dShift + ' ΔX', `${n(p.xPile)} ${dShift} ${n(r.dX)}`, `${n(xc)} мм`),
       eq('y_{c} = y_{св} ' + dShift + ' ΔY', `${n(p.yPile)} ${dShift} ${n(r.dY)}`, `${n(yc)} мм`),
       P(`Моменты в голове сваи: ${F(`M_{св,X} = ${nF(p.MXpile)}`)}, ${F(`M_{св,Y} = ${nF(p.MYpile)} кН·м`)}; при продавливании учитывается их доля ${F(`k_{M} = ${n(p.kM, 2)}`)} (п. 8.1.46: половина момента — на продавливание, половина — на изгиб).`)));
     // 3. Варианты контура
-    const near = h0 + bp / 2;
+    const dp = p.pileShape === 'Круглая' ? p.pileSize : bp; // размер сваи для контура СП 63
+    const near = h0 + dp / 2;
     const reason = (q) => {
       if (q.active) return `<b>действует</b>, ${kLine('K', q.Kb)}`;
+      if (!corner && /X=|L-/.test(q.name)) return 'не рассматривается — для крайней сваи учитывается только край Y = 0';
       if (q.off === 'edge') {
         const segs = q.segs.map((t) => t.map((c) => c * 10));
         const minX = Math.min(...segs.flatMap((t) => [t[0], t[2]])), minY = Math.min(...segs.flatMap((t) => [t[1], t[3]]));
@@ -23762,30 +23853,35 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         return `не действует — контур выходит ${where}`;
       }
       if (q.off === 'far') {
-        const gx = xc - bp / 2, gy = yc - bp / 2;
+        const gx = xc - dp / 2, gy = yc - dp / 2;
         const parts = [];
         if (/X=0|L-/.test(q.name) && gx >= near) parts.push(`X = 0: ${n(gx, 0)} мм`);
         if (/Y=0|L-/.test(q.name) && gy >= near) parts.push(`Y = 0: ${n(gy, 0)} мм`);
-        return `не действует — свая не у края (от грани сваи до края ${parts.join(', ') || '—'} ≥ h₀ + 0,5·b_p = ${n(near, 0)} мм)`;
+        return `не действует — свая не у края (от грани сваи до края ${parts.join(', ') || '—'} ≥ h₀ + 0,5·${p.pileShape === 'Круглая' ? 'd' : 'b_p'} = ${n(near, 0)} мм)`;
       }
       return 'не действует — для крайней сваи края X не рассматриваются';
     };
     list.push(step('Какие контуры рассматриваются',
-      P(`По п. 8.1.46, если свая у края или угла, рассматривают два вида контура: <b>замкнутый</b> вокруг сваи и <b>незамкнутый</b>, который упирается в край ростверка; принимается худший. Контур действует, только если целиком лежит в ростверке. Незамкнутый контур от края строится, если свая у этого края: от грани сваи до края меньше ${F('h_{0} + 0,5·b_{p}')} = ${n(near, 0)} мм.`),
+      P(`По п. 8.1.46, если свая у края или угла, рассматривают два вида контура: <b>замкнутый</b> вокруг сваи и <b>незамкнутый</b>, который упирается в край ростверка; принимается худший. Контур действует, только если целиком лежит в ростверке. Незамкнутый контур от края строится, если свая у этого края: от грани сваи до края меньше ${F(p.pileShape === 'Круглая' ? 'h_{0} + 0,5·d' : 'h_{0} + 0,5·b_{p}')} = ${n(near, 0)} мм.`),
       `<ul class="xs-vars">${sp.variants.map((q, i) => `<li class="${i === sp.governingIndex ? 'gov' : ''}"><b>${esc(q.name)}</b> (${esc(varText(q.name))}): ${reason(q)}${i === sp.governingIndex ? ' ← <b>определяющий</b>' : ''}</li>`).join('')}</ul>`,
       contourSvg(r, v, xc, yc)));
     // 4. Геометрия определяющего контура
-    const segs = v.segs;
-    const segRows = segs.map(([x1, y1, x2, y2], i) => {
-      const Ls = Math.hypot(x2 - x1, y2 - y1), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-      return [`${i + 1}`, `(${n(x1, 1)}; ${n(y1, 1)}) → (${n(x2, 1)}; ${n(y2, 1)})`, n(Ls, 1), n(cx, 1), n(cy, 1)];
+    // участки контура: отрезок или дуга (круглая свая) — длина и центр тяжести участка
+    const pieces = (v.pieces && v.pieces.length ? v.pieces : v.segs.map((g) => ({ kind: 'line', segs: [g] }))).map((pc) => {
+      let L = 0, sx = 0, sy = 0;
+      for (const [x1, y1, x2, y2] of pc.segs) { const l = Math.hypot(x2 - x1, y2 - y1); L += l; sx += l * (x1 + x2) / 2; sy += l * (y1 + y2) / 2; }
+      const a = pc.segs[0], b = pc.segs[pc.segs.length - 1];
+      const deg = (t) => n(t * 180 / Math.PI, 0);
+      const what = pc.kind === 'arc' ? `дуга R = ${n(pc.R, 1)}, ${deg(pc.t1)}…${deg(pc.t2)}°` : `(${n(a[0], 1)}; ${n(a[1], 1)}) → (${n(b[2], 1)}; ${n(b[3], 1)})`;
+      return { what, L, cx: sx / L, cy: sy / L };
     });
-    const sumL = segs.map(([x1, y1, x2, y2]) => n(Math.hypot(x2 - x1, y2 - y1), 1)).join(' + ');
-    const sumLx = segs.map(([x1, y1, x2, y2]) => `${n(Math.hypot(x2 - x1, y2 - y1), 1)}·${n((x1 + x2) / 2, 1)}`).join(' + ');
-    const sumLy = segs.map(([x1, y1, x2, y2]) => `${n(Math.hypot(x2 - x1, y2 - y1), 1)}·${n((y1 + y2) / 2, 1)}`).join(' + ');
+    const segRows = pieces.map((q, i) => [`${i + 1}`, q.what, n(q.L, 1), n(q.cx, 1), n(q.cy, 1)]);
+    const sumL = pieces.map((q) => n(q.L, 1)).join(' + ');
+    const sumLx = pieces.map((q) => `${n(q.L, 1)}·${n(q.cx, 1)}`).join(' + ');
+    const sumLy = pieces.map((q) => `${n(q.L, 1)}·${n(q.cy, 1)}`).join(' + ');
     list.push(step(`Определяющий контур «${esc(v.name)}»: длина и центр тяжести`,
-      P(`Контур состоит из ${segs.length} ${segs.length === 1 ? 'участка' : 'участков'} (координаты в см, начало — угол ростверка у проверяемой сваи):`),
-      tbl(['Участок', 'Начало → конец (x; y)', 'L_{i}, см', 'x_{i}, см', 'y_{i}, см'], segRows),
+      P(`Контур состоит из ${pieces.length} ${pieces.length === 1 ? 'участка' : 'участков'} (координаты в см, начало — угол ростверка у проверяемой сваи):`),
+      tbl(['Участок', 'Начало → конец (x; y) или дуга', 'L_{i}, см', 'x_{i}, см', 'y_{i}, см'], segRows),
       eq('u = ∑L_{i}', sumL, `${n(v.u, 1)} см`, 'периметр контура, п. 8.1.47'),
       eq('x_{0} = (∑L_{i}·x_{i})/(∑L_{i})', `(${sumLx})/${n(v.u, 1)}`, `${n(v.x0, 2)} см`, 'ф. (8.99)'),
       eq('y_{0} = (∑L_{i}·y_{i})/(∑L_{i})', `(${sumLy})/${n(v.u, 1)}`, `${n(v.y0, 2)} см`, 'ф. (8.99)'),
@@ -23887,10 +23983,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       P(`${isStep ? 'Ступень' : 'Колонна'} продавливает ростверк вниз по боковым граням пирамиды. Её верхнее основание — сечение ${sup}, грани идут от граней ${sup} к внутренним граням свай (Пособие п. 2.2). Чем ближе сваи к ${supD} (меньше ${F('c')}), тем круче грани и тем больше несущая способность — множитель ${F('h_{0}/c')} в ф. (1).`),
       P(`${F('F_{per}')} — расчётная продавливающая сила, равная сумме реакций всех свай, расположенных за пределами нижнего основания пирамиды продавливания (Пособие п. 2.2: ${F('F_{per} = N·n_{1}/n')}); при моменте — ${F('F_{per} = 2·∑F_{i}')} со стороны наиболее нагруженной грани (п. 2.3).`)));
     list.push(step('Исходные величины',
-      eq(isStep ? 'h_{0} = h − a' : (r.step ? 'h_{0} = H − a' : 'h_{0} = h − a'), isStep ? `${n(p.h)} − ${n(p.a)}` : `${n(r.step ? r.Htot : p.h)} − ${n(p.a)}`, `${n(h0)} мм = ${n(h0c)} см`, 'рабочая высота'),
+      !isStep && r.stakan
+        ? eq(`h_{0} = ${r.step ? 'H' : 'h'} − a − h_{anc}`, `${n(r.Htot)} − ${n(p.a)} − ${n(p.hanc)}`, `${n(h0)} мм = ${n(h0c)} см`, 'Пособие п. 2.2: до низа колонны в стакане')
+        : eq(isStep ? 'h_{0} = h − a' : (r.step ? 'h_{0} = H − a' : 'h_{0} = h − a'), isStep ? `${n(p.h)} − ${n(p.a)}` : `${n(r.step ? r.Htot : p.h)} − ${n(p.a)}`, `${n(h0)} мм = ${n(h0c)} см`, 'рабочая высота'),
       mat.Rbt,
       !isStep ? (r.stakan
-        ? eq('α = 1 − 0,4·R_{bt}·A_{f}/N ≥ 0,85', `1 − 0,4·${n(r.Rbt, 3)}·${n(r.Af / 1e6, 4)}·10^{${UT ? 2 : 3}}/${nF(p.N)}`, n(r.alpha, 3), 'Пособие ф. (2), (3) — часть силы передаётся стенкам стакана')
+        ? eq('α = 1 − 0,4·R_{bt}·A_{f}/N ≥ 0,85', `1 − 0,4·${n(r.Rbt, 3)}·${n(r.Af / 1e6, 4)}·10^{${UT ? 2 : 3}}/${nF(p.N)}`, `${n(1 - 0.4 * r.Rbt * r.Af / 1000 / p.N, 3)}${r.alpha > 1 - 0.4 * r.Rbt * r.Af / 1000 / p.N + 1e-9 ? ' → 0,85' : ''}`, 'Пособие ф. (2), (3) — часть силы передаётся стенкам стакана')
         : P(`${F(`α = ${n(r.alpha, 3)}`)} — ${n(r.alpha, 3) === '1' ? 'монолитная, стальная колонна или колонна на болтах: сила передаётся полностью' : 'задано'} (Пособие ф. (1)).`))
         : P(`${F('α = 1')} — ступень монолитна с плитой.`),
       P(`Расстояния от граней ${sup} до внутренних граней ближайших свай (мм): ${F(`c_{+X} = ${n(cs.pX, 0)}`)}, ${F(`c_{−X} = ${n(cs.mX, 0)}`)}, ${F(`c_{+Y} = ${n(cs.pY, 0)}`)}, ${F(`c_{−Y} = ${n(cs.mY, 0)}`)}. Если за гранью свай нет, принимается ${F('c = h_{0}')} (45°).`),
@@ -23935,7 +24033,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     list.push(step('Что проверяем',
       P(`${isStep ? 'Ступень' : 'Колонна'} продавливает ростверк вниз. По СП 63 п. 8.1.46 расчётный контур — замкнутый прямоугольник на расстоянии ${F('0,5·h_{0}')} от граней ${sup}. Продавливающая сила — по п. 8.1.46 «за вычетом сил, действующих в пределах основания пирамиды продавливания в противоположном направлении», т. е. реакции свай, стоящих вне основания пирамиды (грани под 45°: ${F(`b + 2·h_{0}`)}).`)));
     list.push(step('Контур и сила, которую воспринимает бетон',
-      eq('h_{0}', '', `${n(cc.h0)} мм = ${n(h0c)} см`),
+      !isStep && r.stakan ? eq(`h_{0} = ${r.step ? 'H' : 'h'} − a − h_{anc}`, `${n(r.Htot)} − ${n(p.a)} − ${n(p.hanc)}`, `${n(cc.h0)} мм = ${n(h0c)} см`, 'до низа колонны в стакане') : eq('h_{0}', '', `${n(cc.h0)} мм = ${n(h0c)} см`),
       mat.Rbt,
       eq('L_{x} × L_{y} = (b_{x} + h_{0}) × (b_{y} + h_{0})', `(${n(bx, 1)} + ${n(h0c)}) × (${n(by, 1)} + ${n(h0c)})`, `${n(cc.Lx, 1)} × ${n(cc.Ly, 1)} см`),
       eq('u = 2·(L_{x} + L_{y})', '', `${n(cc.u, 1)} см`, 'п. 8.1.47'),
@@ -24003,7 +24101,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const gS = gov('Kstrip'), gQ = gov('KQb'), gM = gov('Kbend'), gA = gov('KMs');
     const sA = (r.summary || []).find((q) => q.key === 'anchor');
     const Kmax = Math.max(gS.Kstrip, gQ.KQb, gM.Kbend, sA ? sA.K : gA.KMs);
-    const out = [verdict(Kmax, 'Поперечная сила и изгиб по граням', `Проверено ${se.length} сечений; ниже — определяющее сечение для каждой проверки, все сечения — в таблице.`)];
+    const out = [verdict(Kmax, 'Поперечная сила и изгиб по граням', `Проверено сечений: ${se.length}; ниже — определяющее сечение для каждой проверки, все сечения — в таблице.`)];
     const list = [];
     list.push(step('Что проверяем',
       P(`Ростверк работает как консоль, нагруженная реакциями свай. В сечениях по граням ${r.step ? 'колонны и ступени' : 'колонны'} проверяются: прочность бетонной полосы между наклонными трещинами (п. 8.1.32), наклонное сечение на поперечную силу (п. 8.1.33), нормальное сечение на изгиб (п. 8.1.8 и далее) и наклонное сечение на момент — анкеровка нижней арматуры (п. 8.1.35).`),
@@ -24026,7 +24124,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         ? eq('M_{ult} = R_{s}·A_{s}·(h_{0} − 0,5·x)', `${nR(r.Rs / 10, 1)}·${n(gM.As, 2)}·(${n(gM.h0)} − 0,5·${n(gM.x, 2)})·10^{−2}`, `${nF(gM.Mult, 1)} кН·м`)
         : eq('M_{ult} = R_{b}·b·ξ_{R}·h_{0}·(h_{0} − 0,5·ξ_{R}·h_{0})', '', `${nF(gM.Mult, 1)} кН·м`),
       eq('K = M/M_{ult}', `${nF(gM.M, 1)}/${nF(gM.Mult, 1)}`, k3(gM.Kbend))));
-    list.push(step(`Анкеровка нижней арматуры (наклонное сечение по моменту) — сечение «${esc(gA.name)}»`,
+    const usedA = { 'Пособие п. 2.15': 'Пособие п. 2.15', 'СП 63 с условиями Пособия': 'СП 63 с условиями Пособия' }[p.anchorMethod];
+    list.push(step(`Анкеровка нижней арматуры (наклонное сечение по моменту) — сечение «${esc(gA.name)}»${usedA ? ' (для сравнения)' : ''}`,
+      usedA ? `<div class="xs-v na"><b>Для сравнения — в итог не входит</b><span>В итог входит проверка «${esc(usedA)}»: K = ${k3(sA ? sA.K : NaN)}${usedA.startsWith('Пособие') ? ' — подробно в блоке «Наклонное сечение по моменту: СП 63 и Пособие»' : ' — следующий шаг'}.</span></div>` : '',
       P(`Наклонная трещина идёт от внутренней грани ряда свай вверх к грани колонны и пересекает нижнюю арматуру близко к её концу; арматура может развить усилие только пропорционально длине заделки за трещиной (п. 8.1.35, 10.3.26). Момент ${F('M')} берётся относительно конца сечения у грани колонны (точка 0) от реакций свай, лежащих за началом трещины: ${F(`M = ∑F_{i}·(x_{i} + e_{0}) = ${nF(gA.Ma, 1)} кН·м`)}${gA.anchorRows.length > 1 ? ` — определяет сечение от ряда свай на ${F(`c = ${n(gA.cA, 0)} мм`)} от грани (проверены все ${gA.anchorRows.length} ряда)` : ''}.`),
       eq('l_{0,an} = R_{s}·d_{s}/(4·η_{1}·η_{2}·R_{bt})', `${n(r.Rs)}·${n(gA.ds)}/(4·${n(p.eta1, 2)}·${gA.ds > 32 ? '0,9' : '1'}·${n(r.Rbt, 3)})`, `${n(gA.l0an, 0)} мм`, 'ф. (10.1), (10.2): базовая длина — прямой стержень, полное Rs'),
       r.lanRed
@@ -24051,8 +24151,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         ? eq('K = 5·d_{s}/l_{s}', `5·${n(gH.ds)}/${n(hg.ls, 0)}`, k3(gH.KH), 'п. 10.3.27')
         : eq('K = M/M_{s}', `${nF(hg.M, 1)}/${nF(hg.Ms, 1)}`, k3(gH.KH), 'п. 8.1.35')));
     out.push(steps(list));
-    out.push(more('Все сечения — таблица', tbl(['Сечение', 'Q, кН', 'K полоса', 'K накл. сеч.', 'M, кН·м', 'K изгиб', 'K анкеровка'],
-      se.map((q) => [esc(q.name), nF(q.Q, 1), k3(q.Kstrip), k3(q.KQb), nF(q.M, 1), k3(q.Kbend), k3(q.KMs)]))));
+    const kUsed = { 'Пособие п. 2.15': (q) => q.anchorP.K, 'СП 63 с условиями Пособия': (q) => q.KH }[p.anchorMethod];
+    out.push(more('Все сечения — таблица', tbl(['Сечение', 'Q, кН', 'K полоса', 'K накл. сеч.', 'M, кН·м', 'K изгиб', 'K анкеровка (СП 63)', ...(kUsed ? [`K анкеровка в итоге (${p.anchorMethod})`] : [])],
+      se.map((q) => [esc(q.name), nF(q.Q, 1), k3(q.Kstrip), k3(q.KQb), nF(q.M, 1), k3(q.Kbend), k3(q.KMs), ...(kUsed ? [k3(kUsed(q))] : [])]))));
     return out.join('');
   }
 
@@ -24207,6 +24308,18 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     };
   }
 
+  // Ступенчатый ростверк: продавливание плиты ступенью
+  function stepPunch(r) {
+    if (!r.step) return null;
+    const P0 = r.stepPunch, S0 = r.stepSp63;
+    const diff = li([
+      `<b>Опора — ступень ${n(r.step.L)}×${n(r.step.B)} мм</b>, рабочая высота — плиты ${F(`h_{0} = ${n(r.h0)} мм`)}, ${F('α = 1')}. Модели те же, что при продавливании колонной: пирамида до граней свай с множителем ${F('h_{0}/c')} (Пособие пп. 2.2–2.7) и контур на ${F('0,5·h_{0}')} под 45° (СП 63 п. 8.1.46).`,
+      `<b>Числа.</b> K: ${kSpan(P0.K)} (Пособие) и ${kSpan(S0.K)} (СП 63).`,
+    ]);
+    return { key: 'step', title: 'Продавливание плиты ступенью', kP: P0.K, kS: S0.K, left: X.colPos(r, P0), right: X.colSp63(r, S0, true), diff,
+      why: 'та же разница моделей, что при продавливании колонной', inApp: 'обе' };
+  }
+
   // =====================================================================
   // 3. Поперечная сила (наклонные сечения)
   // =====================================================================
@@ -24236,7 +24349,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       step('Сечения у рядов свай', tbl(['Ряд', 'c, мм', `Q, ${U()}`, `Q_{b}, ${U()}`, 'K'],
         gS.shearRows.map((x, i) => [String(i + 1), n(x.c, 0), nF(x.Q, 1), nF(x.Qb, 1), `<b>${k3(x.K)}</b>`]), gS.shearRows.indexOf(rS))),
       step(`Определяющее сечение — ряд ${gS.shearRows.indexOf(rS) + 1}`,
-        eq('Q_{b} = 1,5·R_{bt}·b·h_{0}^{2}/C', `1,5·${nR(RbtCm, 4)}·${n(gS.bw, 1)}·${n(gS.h0)}^{2}/${n(Math.max(rS.c / 10, 0.1), 1)}`, `${nF(rS.Qb, 1)} ${U()}`, 'ф. (8.57), с ограничениями'),
+        (() => {
+          const raw = 1.5 * RbtCm * gS.bw * gS.h0 ** 2 / Math.max(rS.c / 10, 0.1), lim = raw > rS.Qb + 0.05 ? '2,5' : raw < rS.Qb - 0.05 ? '0,5' : null;
+          return eq('Q_{b} = 1,5·R_{bt}·b·h_{0}^{2}/C', `1,5·${nR(RbtCm, 4)}·${n(gS.bw, 1)}·${n(gS.h0)}^{2}/${n(Math.max(rS.c / 10, 0.1), 1)}`,
+            lim ? `${nF(raw, 1)} → ${lim}·R_{bt}·b·h_{0} = ${nF(rS.Qb, 1)} ${U()}` : `${nF(rS.Qb, 1)} ${U()}`, 'ф. (8.57), с ограничениями 0,5…2,5·Rbt·b·h0');
+        })(),
         eq('K = Q/Q_{b}', `${nF(rS.Q, 1)}/${nF(rS.Qb, 1)}`, k3(gS.KQb))),
     ]);
     const diff = li([
@@ -24267,7 +24384,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       step('Что проверяем', P(`Сечения по граням колонны (п. 2.12). Момент — от реакций свай по одну сторону сечения, ф. (17), (18): ${F('M = ∑F_{i}·x_{i}')}, ${F('x_{i}')} — от оси сваи до сечения; сваи — в проектном положении. Требуемая арматура — ф. (19)–(26) с коэффициентом ${F('v')} по табл. 2.`)),
       step('Расчёт',
         eq('M = ∑F_{i}·x_{i}', '', `${nF(gp.M, 1)} ${U()}·м`, 'Пособие ф. (17)'),
-        eq('θ = M/(R_{b}·b·h_{0}^{2})', `${nF(gp.M, 1)}·10^{2}/(${nR(RbCm, 3)}·${n(qp.bwC, 1)}·${n(qp.h0)}^{2})`, n(gp.th, 4), 'ф. (23)'),
+        eq('θ = M/(R_{b}·b·h_{0}^{2})', `${nF(gp.M, 1)}·10^{2}/(${nR(RbCm, 3)}·${n(qp.bwC, 1)}·${n(qp.h0)}^{2})`, n(gp.th, 4), qp.axis === 'y' ? 'ф. (25)' : 'ф. (23)'),
         gp.v ? eq('v', '', `${n(gp.v, 3)}`, 'табл. 2, интерполяция') : note('θ больше табличного — сечение переармировано, увеличьте h.'),
         gp.v ? eq('A_{s,тр} = M/(R_{s}·v·h_{0})', `${nF(gp.M, 1)}·10^{2}/(${nR(RsCm, 1)}·${n(gp.v, 3)}·${n(qp.h0)})`, `${n(gp.As, 2)} см^{2}`, 'ф. (19)') : '',
         gp.v ? eq('K = A_{s,тр}/A_{s}', `${n(gp.As, 2)}/${n(qp.As, 2)}`, k3(gp.K)) : ''),
@@ -24378,7 +24495,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     try {
       const r = input && input.sections ? input : C.compute(input);
       const sc = S.render(r);
-      const topics = [column(r, sc), pile(r, sc), shear(r, sc), bend(r), anchor(r)];
+      const topics = [column(r, sc), stepPunch(r), pile(r, sc), shear(r, sc), bend(r), anchor(r)].filter(Boolean);
       const date = o.date || new Date().toLocaleDateString('ru-RU');
       const title = 'Ростверк: Пособие и СП 63 — сравнение расчётов';
       const sum = `<table class="dt sum"><tr><th class="l">Проверка</th><th>Пособие по ростверкам</th><th>СП 63.13330.2018</th><th>В итоге приложения</th><th class="l">Главная причина различия</th></tr>${topics.map((t, i) =>
@@ -24498,7 +24615,7 @@ details.xs-more { border: 1px dashed var(--line); border-radius: 8px; } details.
   'use strict';
   const C = window.RostverkCalc;
   // Страница и подключаемые файлы ядра должны быть одной версии: иначе часть расчёта не отобразится
-  const APP_VERSION = '2026-11-26.2';
+  const APP_VERSION = '2026-11-26.3';
   function banner(msg) {
     let el = document.getElementById('appBanner');
     if (!el) {
@@ -24572,7 +24689,7 @@ details.xs-more { border: 1px dashed var(--line); border-radius: 8px; } details.
       { k: 'Mx', cell: 'C71', label: 'Момент, действующий в сечении колонны у верхней горизонтальной грани ростверка, догружающий сваи со стороны +X', sym: 'Mx', u: 'кН·м', load: true, hint: 'Пособие п. 2.3' },
       { k: 'My', cell: 'C72', label: 'Момент, действующий в сечении колонны у верхней горизонтальной грани ростверка, догружающий сваи со стороны +Y', sym: 'My', u: 'кН·м', load: true, hint: 'Пособие п. 2.3' },
       { k: 'colJoint', label: 'Сопряжение колонны с ростверком', opts: ['Монолитная колонна', 'Сборная колонна на анкерных болтах (башмаки PEIKKO)', 'Сборная колонна в стакане', 'Стальная колонна (опорная плита базы)'], hint: 'Стакан: α = 1 − 0,4·Rbt·Af/N ≥ 0,85, Af = 2(bcol + hcol)·hanc (Пособие ф. (2), (3)); иначе α = 1. Для сборных и стальных колонн проверяется местное сжатие (Пособие пп. 2.17, 2.21): на болтах — под торцом колонны через подливку' },
-      { k: 'hanc', only: 'Сборная колонна в стакане', label: 'Глубина заделки колонны в стакан', sym: 'hanc', u: 'мм', hint: 'Только для стаканного сопряжения' },
+      { k: 'hanc', only: 'Сборная колонна в стакане', label: 'Глубина заделки колонны в стакан', sym: 'hanc', u: 'мм', hint: 'Пособие п. 2.2: при продавливании колонной h0 — до низа колонны, h0 = H − a − hanc; Af = 2(bcol + hcol)·hanc — ф. (3)' },
       { k: 'bpk', only: 'Сборная колонна в стакане', label: 'Подколонник по X', sym: 'bpk', u: 'мм', optional: true, hint: 'Только для стакана. Пусто — подколонника нет, площадь Ab,max ограничивают края плиты ростверка' },
       { k: 'hpk', only: 'Сборная колонна в стакане', label: 'Подколонник по Y', sym: 'hpk', u: 'мм', optional: true },
       { k: 'bpl', only: 'Стальная колонна (опорная плита базы)', label: 'Опорная плита базы по X', sym: 'bpl', u: 'мм', hint: 'Только для стальной колонны: смятие под плитой базы (Пособие п. 2.21)' },
@@ -24592,7 +24709,7 @@ details.xs-more { border: 1px dashed var(--line); border-radius: 8px; } details.
       { k: 'hook', label: 'Лапка на концах нижних стержней (вертикальный участок)', sym: 'lлап', u: 'мм', hint: '0 — прямые концы. Длина анкеровки ls считается по оси стержня до его конца (СП 63 п. 10.3.26): прямой участок за гранью сваи + лапка. Лапка ≤ h − 2·aт' },
       { k: 'lanReduction', label: 'Снижение длины анкеровки lan (δ)', opts: [['Нет', 0], ['10 %', 0.1], ['20 %', 0.2], ['30 % (максимум)', 0.3]], hint: 'СП 63 п. 10.3.25: lan = (1 − δ)·l0,an, δ ≤ 30 % — за поперечную арматуру, анкерующие устройства (приварка поперечных стержней, загиб концов) и поперечное обжатие бетона (над сваей — её реакцией). Величину δ норма не задаёт — её назначает проектировщик. Не менее 0,3·l0,an, 15ds и 200 мм' },
       { k: 'anchorMethod', label: 'Проверка наклонного сечения по моменту', opts: ['СП 63 п. 8.1.35', 'СП 63 с условиями Пособия', 'Пособие п. 2.15'], hint: 'В итог входит выбранный метод, остальные — для сравнения. СП 63: M ≤ Ms в наклонных сечениях от каждого ряда свай, всегда. СП 63 с условиями Пособия: те же формулы, но при малой поперечной силе (Q ≤ Qb1 по п. 10.3.27 и Q ≤ 0,6·Rbt·b·h0 по Пособию п. 2.15) достаточно запуска за грань сваи 5ds. Пособие: ф. (27)–(31) у крайнего ряда свай' },
-      { k: 'eta1', cell: 'C67', label: 'Коэффициент сцепления арматуры с бетоном', sym: 'η1', hint: 'СП 63 п. 10.3.24: 2,5 — горячекатаная периодического профиля' },
+      { k: 'eta1', cell: 'C67', label: 'Коэффициент сцепления арматуры с бетоном', sym: 'η1', optional: true, autoFrom: 'eta1Auto', autoLabel: 'по классу', autoNote: 'по классу арматуры', hint: 'СП 63 п. 10.3.24: 1,5 — гладкая (А240), 2,0 — холоднодеформированная (В500), 2,5 — горячекатаная периодического профиля (А400, А500). Пусто — по классу рабочей арматуры' },
     ] },
     { title: 'Поперечная арматура в зоне продавливания', fields: [
       { k: 'useTransverse', cell: 'C45', label: 'Учитывать поперечную арматуру', opts: YESNO },
@@ -25163,6 +25280,7 @@ details.xs-more { border: 1px dashed var(--line); border-radius: 8px; } details.
         ['Рабочая высота под колонной H − a', 'h0,кол', r.h0top, 'мм'],
         ['Объём бетона ступени', 'V', r.step.vol, 'м³'],
       ] : []),
+      ...(r.stakan ? [['Рабочая высота при продавливании колонной — до низа колонны в стакане, Пособие п. 2.2', 'h0', r.h0col, 'мм']] : []),
       ['Центр колонны по X / Y', 'xcol, ycol', `${fmt(r.xcol)} / ${fmt(r.ycol)}`, 'мм'],
       ['Центр тяжести свайного поля по X / Y', 'x̄, ȳ', `${fmt(r.xbar)} / ${fmt(r.ybar)}`, 'мм'],
       ['Момент относительно ЦТ свай (+X)', 'Mx,tot', r.MxTot, 'кН·м'],
